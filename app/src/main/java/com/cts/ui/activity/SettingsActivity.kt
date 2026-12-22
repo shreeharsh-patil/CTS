@@ -1,0 +1,496 @@
+package com.cts.ui.activity
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.google.accompanist.drawablepainter.rememberDrawablePainter
+import com.cts.BuildConfig
+import com.cts.MainApplication
+import com.cts.R
+import com.cts.config.AppConfig
+import com.cts.config.Language
+import com.cts.config.TriggerService
+import com.cts.config.XposedConfig
+import com.cts.ui.theme.CTSTheme
+import com.cts.ui.viewmodel.SettingsViewModel
+
+class SettingsActivity : ComponentActivity() {
+    private lateinit var viewModel: SettingsViewModel
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        actionBar?.hide()
+        viewModel = (application as MainApplication).settingsViewModel
+        setContent {
+            CTSTheme {
+                val locale by viewModel.locale.collectAsState()
+                val config = Configuration(resources.configuration).apply { setLocale(locale) }
+                CompositionLocalProvider(LocalContext provides createConfigurationContext(config)) {
+                    SettingsScreen(viewModel)
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshAssistGesture()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(viewModel: SettingsViewModel) {
+    var showAboutDialog by remember { viewModel.showAboutDialog }
+
+    var topAppBarState = remember { viewModel.topAppBarState }
+    val appIcon = LocalContext.current.packageManager.getApplicationIcon(LocalContext.current.applicationInfo.packageName)
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
+    Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        topBar = {
+            LargeTopAppBar(
+                title = {
+                    Column {
+                        Text(stringResource(R.string.app_name))
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                actions = {
+                    var menuExpanded by remember { viewModel.menuExpanded }
+                    var languageExpanded by remember { viewModel.languageExpanded }
+                    IconButton(onClick = { menuExpanded = !menuExpanded }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = null)
+                        val context = LocalContext.current
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            CompositionLocalProvider(LocalContext provides context) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.language)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    languageExpanded = true
+                                }
+                            )
+
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.about)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    showAboutDialog = true
+                                }
+                            )
+                                }
+                        }
+                        DropdownMenu(
+                            expanded = languageExpanded,
+                            onDismissRequest = { languageExpanded = false },
+                        ) {
+                            CompositionLocalProvider(LocalContext provides context) {
+                                Language.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(option.id)) },
+                                        onClick = {
+                                            viewModel.updateAppConfig(AppConfig.KEY_LANGUAGE, option.ordinal)
+                                            languageExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+
+                        }
+                    }
+                },
+                scrollBehavior = scrollBehavior
+            )
+        }
+    ) { paddingValues ->
+        SettingsPage(modifier = Modifier.fillMaxSize().padding(paddingValues), viewModel)
+    }
+
+    if (showAboutDialog) {
+        AlertDialog(
+            onDismissRequest = { showAboutDialog = false },
+            title = {
+                Row {
+                    Image(
+                        painter = rememberDrawablePainter(drawable = appIcon),
+                        contentDescription = null,
+                        modifier = Modifier.size(50.dp)
+                    )
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(stringResource(R.string.app_name))
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            modifier = Modifier.fillMaxWidth(0.9f)
+        )
+    }
+
+    AssistPermissionDialog(viewModel)
+}
+
+@Composable
+fun AssistPermissionDialog(viewModel: SettingsViewModel) {
+    var showDialog by remember { viewModel.showAssistPermissionDialog }
+    if (!showDialog) return
+
+    val context = LocalContext.current
+    val command = "adb shell pm grant ${BuildConfig.APPLICATION_ID} android.permission.WRITE_SECURE_SETTINGS"
+    val message = stringResource(R.string.assist_gesture_permission)
+    val copy = stringResource(R.string.copy)
+    AlertDialog(
+        onDismissRequest = { showDialog = false },
+        text = {
+            Column {
+                Text(message)
+                Spacer(modifier = Modifier.height(16.dp))
+                SelectionContainer {
+                    Text(command, fontFamily = FontFamily.Monospace)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("adb", command))
+                showDialog = false
+            }) {
+                Text(copy)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsPage(
+    modifier: Modifier,
+    viewModel: SettingsViewModel
+) {
+    Column(
+        modifier = modifier.verticalScroll(remember { viewModel.scrollState })
+    ) {
+        val appConfig by viewModel.appConfig.collectAsState()
+        val xposedService by viewModel.xposedService.collectAsState()
+        val xposedConfig by viewModel.xposedConfig.collectAsState()
+        val assistGesture by viewModel.assistGesture.collectAsState()
+        val launcherIcon by viewModel.launcherIcon.collectAsState()
+
+        ListItem(
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.app_settings),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        )
+
+        if (BuildConfig.APP_NAME == "CTS") {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.assist_gesture)) },
+                supportingContent = { Text(stringResource(R.string.assist_gesture_summary)) },
+                trailingContent = {
+                    Switch(
+                        checked = assistGesture,
+                        onCheckedChange = { viewModel.updateAssistGesture(it) }
+                    )
+                }
+            )
+
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.show_app_icon)) },
+                supportingContent = { Text(stringResource(R.string.show_app_icon_summary)) },
+                trailingContent = {
+                    Switch(
+                        checked = launcherIcon,
+                        onCheckedChange = { viewModel.updateLauncherIcon(it) }
+                    )
+                }
+            )
+        }
+
+        SliderSettingItem(
+            title = stringResource(R.string.default_trigger_delay),
+            value = (appConfig[AppConfig.KEY_DEFAULT_DELAY] as Long).toFloat(),
+            onValueChange = { viewModel.updateAppConfig(AppConfig.KEY_DEFAULT_DELAY, it.toLong())},
+            valueRange = 0f..2000f
+        )
+
+        SliderSettingItem(
+            title = stringResource(R.string.tile_trigger_delay),
+            value = (appConfig[AppConfig.KEY_TILE_DELAY] as Long).toFloat(),
+            onValueChange = { viewModel.updateAppConfig(AppConfig.KEY_TILE_DELAY, it.toLong())},
+            valueRange = 0f..2000f
+        )
+
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.vibrate)) },
+            trailingContent = {
+                Switch(
+                    checked = appConfig[AppConfig.KEY_VIBRATE] as Boolean,
+                    onCheckedChange = {
+                        viewModel.updateAppConfig(AppConfig.KEY_VIBRATE, it)
+                        xposedService?.run { viewModel.updateXposedConfig(XposedConfig.KEY_VIBRATE, it) }
+                    }
+                )
+            }
+        )
+
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.async_trigger)) },
+            trailingContent = {
+                Switch(
+                    checked = appConfig[AppConfig.KEY_ASYNC_TRIGGER] as Boolean,
+                    onCheckedChange = {
+                        viewModel.updateAppConfig(AppConfig.KEY_ASYNC_TRIGGER, it)
+                    }
+                )
+            }
+        )
+
+        // Module settings only work with LSPosed, so hide them when it is not available
+        if (xposedService == null) return@Column
+
+        ListItem(
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.module_settings),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        )
+
+        if (BuildConfig.APP_NAME == "CTS") {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.system_trigger_service)) },
+                trailingContent = {
+                    Box {
+                        var triggerServiceExpanded by remember { viewModel.triggerServiceExpanded }
+                        val selectedOption = TriggerService.entries[xposedConfig[XposedConfig.KEY_TRIGGER_SERVICE] as Int].name
+                        val options = TriggerService.getSupportedServices()
+
+                        TextButton(onClick = { triggerServiceExpanded = true }) {
+                            Text(text = selectedOption)
+                        }
+
+                        if (options.size <= 1) return@Box
+
+                        DropdownMenu(
+                            expanded = triggerServiceExpanded,
+                            onDismissRequest = { triggerServiceExpanded = false }
+                        ) {
+                            options.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.name) },
+                                    onClick = {
+                                        triggerServiceExpanded = false
+                                        viewModel.updateXposedConfig(XposedConfig.KEY_TRIGGER_SERVICE, option.ordinal)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        }
+
+        val isXiaomi = Build.MANUFACTURER == "Xiaomi"
+        val isMeizu = Build.MANUFACTURER == "meizu"
+        if (isXiaomi) {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.trigger_by_long_press_gesture_handle)) },
+                trailingContent = {
+                    Switch(
+                        checked = xposedConfig[XposedConfig.KEY_GESTURE_TRIGGER] as Boolean,
+                        onCheckedChange = { viewModel.updateXposedConfig(XposedConfig.KEY_GESTURE_TRIGGER, it) }
+                    )
+                }
+            )
+        }
+
+        if (isXiaomi || isMeizu) {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.trigger_by_long_press_home_button)) },
+                trailingContent = {
+                    Switch(
+                        checked = xposedConfig[XposedConfig.KEY_HOME_TRIGGER] as Boolean,
+                        onCheckedChange = { viewModel.updateXposedConfig(XposedConfig.KEY_HOME_TRIGGER, it) }
+                    )
+                }
+            )
+        }
+
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.device_spoof_for_google)) },
+            trailingContent = {
+                Switch(
+                    checked = xposedConfig[XposedConfig.KEY_DEVICE_SPOOF] as Boolean,
+                    onCheckedChange = { viewModel.updateXposedConfig(XposedConfig.KEY_DEVICE_SPOOF, it) }
+                )
+            }
+        )
+
+        if (xposedConfig[XposedConfig.KEY_DEVICE_SPOOF] as Boolean) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                        MaterialTheme.shapes.medium
+                    )
+                    .clip(MaterialTheme.shapes.medium)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                ModelSpoofFields(xposedConfig, viewModel)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+fun SliderSettingItem(
+    title: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>
+) {
+    Column(modifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 8.dp, horizontal = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = "${value.toInt()} ms",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(start = 8.dp),
+                textAlign = TextAlign.End
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = 39
+        )
+    }
+}
+
+@Composable
+fun ModelSpoofFields(
+    xposedConfig: Map<String, Any?>,
+    viewModel: SettingsViewModel,
+) {
+     Column(modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = xposedConfig[XposedConfig.KEY_SPOOF_MANUFACTURER] as String,
+            onValueChange = { viewModel.updateXposedConfig(XposedConfig.KEY_SPOOF_MANUFACTURER, it) },
+            label = { Text(stringResource(R.string.manufacturer)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = xposedConfig[XposedConfig.KEY_SPOOF_BRAND] as String,
+            onValueChange = { viewModel.updateXposedConfig(XposedConfig.KEY_SPOOF_BRAND, it) },
+            label = { Text(stringResource(R.string.brand)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = xposedConfig[XposedConfig.KEY_SPOOF_MODEL] as String,
+            onValueChange = { viewModel.updateXposedConfig(XposedConfig.KEY_SPOOF_MODEL, it) },
+            label = { Text(stringResource(R.string.model)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = xposedConfig[XposedConfig.KEY_SPOOF_DEVICE] as String,
+            onValueChange = { viewModel.updateXposedConfig(XposedConfig.KEY_SPOOF_DEVICE, it) },
+            label = { Text(stringResource(R.string.device)) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
